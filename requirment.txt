@@ -1,0 +1,17 @@
+# Core dependencies
+Flask
+boto3
+pytesseract
+requests
+werkzeug
+PyYAML
+pandas
+openpyxl
+python-docx
+PyPDF2
+ExifRead
+opencv-python
+
+# New AI/ML Dependencies for Classification
+tensorflow
+keras

@@ -1,0 +1,72 @@
+services:
+  # 1. Your Python IMMS Application
+  imms_app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      # S3 credentials used by config.py
+      - S3_ENDPOINT_URL=http://minio:9000
+      - S3_ACCESS_KEY=imms_dev_user
+      - S3_SECRET_KEY=imms_dev_password
+      - S3_BUCKET_NAME=imms-storage
+    # ✅ CRITICAL FIX: Explicitly wait for MinIO health and bucket creation success
+    depends_on:
+      minio:
+        condition: service_healthy
+      create_bucket:
+        condition: service_completed_successfully
+
+  # 2. MinIO Object Storage Server
+  minio:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+    environment:
+      # MinIO's internal root credentials
+      - MINIO_ROOT_USER=imms_dev_user
+      - MINIO_ROOT_PASSWORD=imms_dev_password
+    volumes:
+      - minio_data:/data
+    # Use healthcheck to define readiness status (optional but good practice)
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # 3. Bucket Initialization Service (Includes Wait Loop for MinIO Readiness)
+  create_bucket:
+    image: minio/mc
+    depends_on:
+      - minio
+    entrypoint: |
+      /bin/sh -c "
+      BUCKET_NAME=imms-storage;
+      MINIO_ENDPOINT=http://minio:9000;
+      MINIO_USER=imms_dev_user;
+      MINIO_PASS=imms_dev_password;
+      MINIO_ALIAS=minio_alias;
+      
+      echo 'Waiting for MinIO service to become healthy...';
+      
+      # FIX: Alias set and health check are combined/run in one loop iteration 
+      until /usr/bin/mc alias set ${MINIO_ALIAS} ${MINIO_ENDPOINT} ${MINIO_USER} ${MINIO_PASS} && /usr/bin/mc admin info ${MINIO_ALIAS}; do
+        echo 'MinIO alias or connection failed, retrying in 2 seconds...';
+        sleep 2;
+      done;
+      
+      echo 'MinIO is ready. Proceeding with bucket configuration.';
+
+      # 3. Bucket creation commands
+      /usr/bin/mc rm -r --force ${MINIO_ALIAS}/${BUCKET_NAME};
+      /usr/bin/mc mb ${MINIO_ALIAS}/${BUCKET_NAME};
+      /usr/bin/mc policy set public ${MINIO_ALIAS}/${BUCKET_NAME};
+      exit 0;
+      "
+
+volumes:
+  minio_data:
+    # Empty definition for a named volume is standard
